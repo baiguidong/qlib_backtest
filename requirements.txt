@@ -1,0 +1,16 @@
+# Qlib 回测服务依赖
+
+# 核心库
+pyqlib>=0.9.0
+pandas>=1.5.0
+numpy>=1.23.0
+
+# Web 服务
+flask>=2.3.0
+flask-cors>=4.0.0
+
+# 可视化
+matplotlib>=3.7.0
+
+# 其他工具
+requests>=2.31.0
