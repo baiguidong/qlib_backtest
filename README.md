@@ -18,11 +18,12 @@
 
 ## 功能特性
 
-✅ **双均线策略**: 内置经典双均线交易策略
+✅ **自定义策略代码**: 支持通过HTTP API提交自定义策略代码进行回测
 ✅ **HTTP API**: 提供 RESTful API 接口
 ✅ **参数化回测**: 支持自定义日期范围、股票代码、初始资金等参数
-✅ **多股票回测**: 支持同时回测多只股票或股票池（如沪深300）
-✅ **可视化输出**: 自动生成收益曲线图表
+✅ **多股票回测**: 支持同时回测多只股票或市场指数（如CSI300、CSI500等）
+✅ **市场成分股自动获取**: 支持通过qlib自动获取CSI300、CSI500等市场的成分股
+✅ **可视化输出**: 自动生成收益曲线图表，支持中文显示
 ✅ **详细指标**: 计算收益率、夏普比率、最大回撤等关键指标
 ✅ **模拟数据模式**: 在无法获取真实数据时自动使用模拟数据
 
@@ -68,7 +69,7 @@ python backtest_service.py
 }
 ```
 
-### 2. 获取可用策略列表
+### 2. 获取可用策略信息
 
 **接口**: `GET /api/strategies`
 
@@ -76,24 +77,9 @@ python backtest_service.py
 ```json
 {
   "success": true,
-  "strategies": [
-    {
-      "name": "DualMAStrategy",
-      "description": "双均线策略：当短期均线上穿长期均线时买入，下穿时卖出",
-      "parameters": {
-        "short_window": {
-          "type": "int",
-          "default": 5,
-          "description": "短期均线窗口"
-        },
-        "long_window": {
-          "type": "int",
-          "default": 10,
-          "description": "长期均线窗口"
-        }
-      }
-    }
-  ]
+  "message": "请使用自定义策略代码。参考文档了解如何编写策略。",
+  "strategy_base_class": "BaseStrategy",
+  "required_method": "generate_signals(data: pd.DataFrame) -> pd.Series"
 }
 ```
 
@@ -105,24 +91,29 @@ python backtest_service.py
 
 | 参数名 | 类型 | 必需 | 说明 | 示例 |
 |--------|------|------|------|------|
-| strategy_code | string | 否 | 策略名称 | "DualMAStrategy" |
+| strategy_code | string | 是 | 策略代码字符串 | "class MyStrategy(BaseStrategy):..." |
 | strategy_params | object | 否 | 策略参数 | {"short_window": 5, "long_window": 10} |
 | start_date | string | 是 | 开始日期 | "2023-01-01" |
 | end_date | string | 是 | 结束日期 | "2023-12-31" |
-| instruments | string/array | 是 | 股票代码 | "沪深300" 或 ["SH600000"] |
+| instruments | string/array | 是 | 股票代码或市场代码 | "CSI300" / "CSI500" / ["SH600000"] |
 | initial_capital | number | 否 | 初始资金（默认100000） | 100000 |
+
+**支持的市场代码**:
+- `CSI300` / `沪深300` / `HS300` - 沪深300成分股
+- `CSI500` / `中证500` - 中证500成分股
+- `CSI100` / `中证100` - 中证100成分股
 
 **请求示例**:
 ```json
 {
-  "strategy_code": "DualMAStrategy",
+  "strategy_code": "class DualMAStrategy(BaseStrategy):\n    def __init__(self, short_window=5, long_window=10, **kwargs):\n        super().__init__(**kwargs)\n        self.short_window = short_window\n        self.long_window = long_window\n\n    def generate_signals(self, data):\n        short_ma = data['close'].rolling(window=self.short_window).mean()\n        long_ma = data['close'].rolling(window=self.long_window).mean()\n        signals = pd.Series(0, index=data.index)\n        signals[(short_ma > long_ma) & (short_ma.shift(1) <= long_ma.shift(1))] = 1\n        signals[(short_ma < long_ma) & (short_ma.shift(1) >= long_ma.shift(1))] = -1\n        return signals",
   "strategy_params": {
     "short_window": 5,
     "long_window": 10
   },
   "start_date": "2023-01-01",
   "end_date": "2023-12-31",
-  "instruments": "沪深300",
+  "instruments": "CSI300",
   "initial_capital": 100000
 }
 ```
@@ -176,16 +167,33 @@ from base64 import b64decode
 # API 地址
 API_URL = "http://localhost:5000"
 
+# 定义策略代码
+strategy_code = """
+class DualMAStrategy(BaseStrategy):
+    def __init__(self, short_window=5, long_window=10, **kwargs):
+        super().__init__(**kwargs)
+        self.short_window = short_window
+        self.long_window = long_window
+
+    def generate_signals(self, data):
+        short_ma = data['close'].rolling(window=self.short_window).mean()
+        long_ma = data['close'].rolling(window=self.long_window).mean()
+        signals = pd.Series(0, index=data.index)
+        signals[(short_ma > long_ma) & (short_ma.shift(1) <= long_ma.shift(1))] = 1
+        signals[(short_ma < long_ma) & (short_ma.shift(1) >= long_ma.shift(1))] = -1
+        return signals
+"""
+
 # 执行回测
 response = requests.post(f"{API_URL}/api/backtest", json={
-    "strategy_code": "DualMAStrategy",
+    "strategy_code": strategy_code,
     "strategy_params": {
         "short_window": 5,
         "long_window": 10
     },
     "start_date": "2023-01-01",
     "end_date": "2023-12-31",
-    "instruments": "沪深300",
+    "instruments": "CSI300",
     "initial_capital": 100000
 })
 
@@ -208,19 +216,32 @@ else:
     print(f"回测失败: {result['error']}")
 ```
 
+### 完整的测试客户端
+
+参考 `test_client.py` 文件，它提供了完整的客户端实现和多个策略示例。
+
+运行测试客户端：
+```bash
+python test_client.py
+```
+
 ### cURL 示例
+
+注意：cURL命令中需要将策略代码转义为JSON字符串。建议使用Python客户端或测试脚本。
 
 ```bash
 curl -X POST http://localhost:5000/api/backtest \
   -H "Content-Type: application/json" \
-  -d '{
-    "strategy_code": "DualMAStrategy",
-    "strategy_params": {"short_window": 5, "long_window": 10},
-    "start_date": "2023-01-01",
-    "end_date": "2023-12-31",
-    "instruments": "沪深300",
-    "initial_capital": 100000
-  }'
+  -d @- <<'EOF'
+{
+  "strategy_code": "class DualMAStrategy(BaseStrategy):\n    def generate_signals(self, data):\n        ...",
+  "strategy_params": {"short_window": 5, "long_window": 10},
+  "start_date": "2023-01-01",
+  "end_date": "2023-12-31",
+  "instruments": "CSI300",
+  "initial_capital": 100000
+}
+EOF
 ```
 
 ## 策略开发
@@ -231,56 +252,71 @@ curl -X POST http://localhost:5000/api/backtest \
 
 基本步骤：
 
-1. 在 `strategies/` 目录下创建新的策略文件
-2. 继承 `BaseStrategy` 类
-3. 实现 `generate_signals()` 方法
-4. 在 `strategies/__init__.py` 中导出策略类
+1. 继承 `BaseStrategy` 类
+2. 实现 `generate_signals()` 方法
+3. 通过 API 提交策略代码字符串
 
-**示例**:
+**示例：双均线策略**
 
 ```python
-from .base_strategy import BaseStrategy
-import pandas as pd
+class DualMAStrategy(BaseStrategy):
+    \"\"\"双均线策略：短期均线上穿长期均线时买入，下穿时卖出\"\"\"
 
-class MyStrategy(BaseStrategy):
-    def __init__(self, param1=10, **kwargs):
+    def __init__(self, short_window=5, long_window=10, **kwargs):
         super().__init__(**kwargs)
-        self.param1 = param1
+        self.short_window = short_window
+        self.long_window = long_window
 
-    def generate_signals(self, data: pd.DataFrame) -> pd.Series:
-        # 实现你的策略逻辑
+    def generate_signals(self, data):
+        # 计算短期和长期均线
+        short_ma = data['close'].rolling(window=self.short_window).mean()
+        long_ma = data['close'].rolling(window=self.long_window).mean()
+
+        # 初始化信号序列
         signals = pd.Series(0, index=data.index)
-        # ... 计算信号 ...
+
+        # 金叉买入
+        signals[(short_ma > long_ma) & (short_ma.shift(1) <= long_ma.shift(1))] = 1
+
+        # 死叉卖出
+        signals[(short_ma < long_ma) & (short_ma.shift(1) >= long_ma.shift(1))] = -1
+
+        return signals
+
+    def __str__(self):
+        return f"DualMAStrategy(short={self.short_window}, long={self.long_window})"
+```
+
+**示例：RSI策略**
+
+```python
+class RSIStrategy(BaseStrategy):
+    \"\"\"RSI策略：基于相对强弱指标的交易策略\"\"\"
+
+    def __init__(self, rsi_period=14, oversold=30, overbought=70, **kwargs):
+        super().__init__(**kwargs)
+        self.rsi_period = rsi_period
+        self.oversold = oversold
+        self.overbought = overbought
+
+    def calculate_rsi(self, prices):
+        deltas = prices.diff()
+        gains = deltas.where(deltas > 0, 0)
+        losses = -deltas.where(deltas < 0, 0)
+        avg_gains = gains.rolling(window=self.rsi_period).mean()
+        avg_losses = losses.rolling(window=self.rsi_period).mean()
+        rs = avg_gains / avg_losses
+        return 100 - (100 / (1 + rs))
+
+    def generate_signals(self, data):
+        rsi = self.calculate_rsi(data['close'])
+        signals = pd.Series(0, index=data.index)
+        signals[rsi < self.oversold] = 1   # 超卖买入
+        signals[rsi > self.overbought] = -1  # 超买卖出
         return signals
 ```
 
-## 双均线策略说明
-
-### 策略逻辑
-
-1. **计算均线**: 计算短期（默认5日）和长期（默认10日）移动平均线
-2. **买入信号**: 当短期均线从下方穿过长期均线（金叉）时，产生买入信号
-3. **卖出信号**: 当短期均线从上方穿过长期均线（死叉）时，产生卖出信号
-4. **持有**: 其他情况下保持当前仓位
-
-### 策略参数
-
-- `short_window`: 短期均线窗口期，默认值为 5
-- `long_window`: 长期均线窗口期，默认值为 10
-- `price_col`: 用于计算均线的价格列，默认为 'close'（收盘价）
-
-### 适用场景
-
-双均线策略适用于：
-- 趋势明显的市场环境
-- 中长期投资
-- 流动性好的大盘股
-
-### 局限性
-
-- 在震荡市中可能产生频繁的错误信号
-- 存在滞后性，可能错过最佳买卖点
-- 参数需要根据不同市场和股票进行优化
+更多策略示例请参考 `test_client.py` 文件。
 
 ## 回测指标说明
 
@@ -316,25 +352,43 @@ A: 系统会自动切换到模拟数据模式。如需使用真实数据，请�
 A:
 - 单只股票：`"SH600000"` (上海)、`"SZ000001"` (深圳)
 - 多只股票：`["SH600000", "SH600016"]`
-- 股票池：`"沪深300"` 或 `"CSI300"`
+- 市场指数：
+  - `"CSI300"` / `"沪深300"` / `"HS300"` - 沪深300（自动获取成分股）
+  - `"CSI500"` / `"中证500"` - 中证500（自动获取成分股）
+  - `"CSI100"` / `"中证100"` - 中证100（自动获取成分股）
 
-### Q3: 如何调整策略参数？
+### Q3: 如何编写自定义策略？
 
-A: 在 `strategy_params` 中传入参数，例如：
-```json
-{
-  "strategy_params": {
-    "short_window": 3,
-    "long_window": 20
-  }
-}
-```
+A: 策略必须：
+1. 继承 `BaseStrategy` 类
+2. 实现 `generate_signals(data)` 方法
+3. 返回包含买入(1)、卖出(-1)、持有(0)信号的 pd.Series
 
-### Q4: 回测结果的图表如何使用？
+参考 `STRATEGY_SPEC.md` 和 `test_client.py` 中的示例。
+
+### Q4: 策略代码如何传递给API？
+
+A: 将策略代码作为字符串通过 `strategy_code` 参数传递。注意：
+- 在JSON中需要转义换行符为 `\n`
+- 在Python中可以使用三引号字符串
+- 参考 `test_client.py` 中的示例
+
+### Q5: 回测结果的图表如何使用？
 
 A: 图表以 base64 编码返回，可以：
 - 直接在 HTML 中显示：`<img src="data:image/png;base64,{chart}" />`
 - 解码保存为文件：`base64.b64decode(chart)`
+
+### Q6: 图表中的中文显示为乱码怎么办？
+
+A: 系统会自动检测并配置中文字体。如果仍有问题，请确保系统已安装中文字体：
+```bash
+# Ubuntu/Debian
+sudo apt-get install fonts-wqy-zenhei fonts-noto-cjk
+
+# CentOS/RHEL
+sudo yum install wqy-zenhei-fonts
+```
 
 ## 技术栈
 
@@ -346,12 +400,15 @@ A: 图表以 base64 编码返回，可以：
 
 ## 开发计划
 
-- [ ] 支持更多内置策略（MACD、RSI、布林带等）
-- [ ] 支持动态加载自定义策略代码
+- [x] 支持动态加载自定义策略代码
+- [x] 支持多市场指数成分股自动获取（CSI300、CSI500等）
+- [x] 改进matplotlib中文字体支持
+- [ ] 支持更多市场指数（创业板指、科创50等）
 - [ ] 添加数据库支持，保存历史回测记录
 - [ ] 实现 WebSocket 推送回测进度
 - [ ] 添加更多性能指标和分析图表
 - [ ] 支持实时模拟交易
+- [ ] 策略性能对比和优化建议
 
 ## 许可证
 

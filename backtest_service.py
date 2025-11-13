@@ -22,16 +22,76 @@ matplotlib.use('Agg')  # 使用非交互式后端
 import matplotlib.pyplot as plt
 
 # 配置中文字体支持
-# 尝试多种中文字体，按优先级排列
-plt.rcParams['font.sans-serif'] = [
-    'WenQuanYi Zen Hei',  # 文泉驿正黑 (Linux常见)
-    'Noto Sans CJK SC',   # 思源黑体 (开源)
-    'SimHei',             # 黑体 (Windows)
-    'Microsoft YaHei',    # 微软雅黑 (Windows)
-    'Arial Unicode MS',   # Mac系统
-    'DejaVu Sans'         # 回退字体
-]
-plt.rcParams['axes.unicode_minus'] = False  # 正常显示负号
+def setup_chinese_fonts():
+    """自动检测并配置中文字体"""
+    import subprocess
+    import matplotlib.font_manager as fm
+
+    # 首先尝试查找系统中可用的中文字体
+    chinese_fonts = []
+
+    # 常见的中文字体列表
+    font_candidates = [
+        'WenQuanYi Zen Hei',     # 文泉驿正黑 (Linux常见)
+        'WenQuanYi Micro Hei',   # 文泉驿微米黑
+        'Noto Sans CJK SC',      # 思源黑体
+        'Noto Sans CJK TC',
+        'Noto Sans CJK JP',
+        'Noto Sans Mono CJK SC',
+        'Droid Sans Fallback',   # Android字体
+        'SimHei',                # 黑体 (Windows)
+        'Microsoft YaHei',       # 微软雅黑 (Windows)
+        'PingFang SC',           # 苹方 (macOS)
+        'Heiti SC',              # 黑体 (macOS)
+        'Arial Unicode MS',      # Mac系统
+        'DejaVu Sans'            # 回退字体
+    ]
+
+    # 获取系统中所有可用字体
+    available_fonts = set(f.name for f in fm.fontManager.ttflist)
+
+    # 检查哪些中文字体可用
+    for font in font_candidates:
+        if font in available_fonts:
+            chinese_fonts.append(font)
+
+    # 如果没有找到任何中文字体，尝试使用fc-list查找
+    if not chinese_fonts:
+        try:
+            result = subprocess.run(
+                ['fc-list', ':lang=zh', 'family'],
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+            if result.returncode == 0:
+                fonts_output = result.stdout.strip().split('\n')
+                for line in fonts_output:
+                    # 提取字体名称（去除样式信息）
+                    font_name = line.split(',')[0].strip()
+                    if font_name and font_name not in chinese_fonts:
+                        chinese_fonts.append(font_name)
+        except (subprocess.TimeoutExpired, FileNotFoundError, Exception):
+            pass
+
+    # 设置字体列表
+    if chinese_fonts:
+        plt.rcParams['font.sans-serif'] = chinese_fonts[:5]  # 使用前5个可用字体
+        print(f"检测到中文字体: {', '.join(chinese_fonts[:3])}")
+    else:
+        # 如果还是没有找到，使用默认配置
+        plt.rcParams['font.sans-serif'] = ['DejaVu Sans']
+        print("警告: 未检测到中文字体，可能无法正确显示中文")
+
+    # 配置其他参数
+    plt.rcParams['axes.unicode_minus'] = False  # 正常显示负号
+    plt.rcParams['font.size'] = 10
+
+    # 清除字体缓存
+    fm.fontManager.ttflist
+
+# 执行字体配置
+setup_chinese_fonts()
 import importlib
 import sys
 import os
@@ -44,7 +104,7 @@ from abc import abstractmethod
 # 添加当前目录到 Python 路径
 sys.path.insert(0, str(Path(__file__).parent))
 
-from strategies import DualMAStrategy, BaseStrategy
+from strategies import BaseStrategy
 import ast
 import textwrap
 
@@ -470,23 +530,28 @@ class BacktestEngine:
         baseline = [self.initial_capital] * len(dates)
 
         # 创建图表
-        plt.figure(figsize=(12, 6))
-        plt.plot(dates, values, label='策略收益', linewidth=2)
-        plt.plot(dates, baseline, label='初始资金', linestyle='--', alpha=0.7)
+        fig, ax = plt.subplots(figsize=(12, 6))
+        ax.plot(dates, values, label='策略收益', linewidth=2, color='#2E86AB')
+        ax.plot(dates, baseline, label='初始资金', linestyle='--', alpha=0.7, color='#A23B72')
 
-        plt.title('回测收益曲线', fontsize=14, fontweight='bold')
-        plt.xlabel('日期', fontsize=12)
-        plt.ylabel('资产价值 (元)', fontsize=12)
-        plt.legend()
-        plt.grid(True, alpha=0.3)
-        plt.xticks(rotation=45)
+        # 设置标题和标签，使用fontproperties确保中文显示
+        ax.set_title('回测收益曲线', fontsize=14, fontweight='bold', pad=20)
+        ax.set_xlabel('日期', fontsize=12)
+        ax.set_ylabel('资产价值 (元)', fontsize=12)
+
+        # 设置图例
+        ax.legend(loc='best', framealpha=0.9)
+
+        # 网格和样式
+        ax.grid(True, alpha=0.3, linestyle='--')
+        plt.xticks(rotation=45, ha='right')
         plt.tight_layout()
 
         # 保存到内存
         buf = io.BytesIO()
-        plt.savefig(buf, format='png', dpi=100)
+        plt.savefig(buf, format='png', dpi=100, bbox_inches='tight')
         buf.seek(0)
-        plt.close()
+        plt.close(fig)
 
         # 转换为 base64
         img_base64 = base64.b64encode(buf.read()).decode('utf-8')
@@ -543,36 +608,56 @@ def backtest():
 
         # 处理股票代码
         if isinstance(instruments, str):
-            # 如果是 "CSI300" 或 "沪深300"，使用沪深300成分股示例
-            if instruments.upper() in ['CSI300', '沪深300', 'HS300']:
-                # 这里使用几个示例股票代码代表沪深300
-                instruments = ['SH600000', 'SH600016', 'SH600019', 'SH600028', 'SH600030']
+            # 如果是市场代码（如 "CSI300", "CSI500" 等），使用qlib获取成分股
+            market_map = {
+                'CSI300': 'csi300',
+                '沪深300': 'csi300',
+                'HS300': 'csi300',
+                'CSI500': 'csi500',
+                '中证500': 'csi500',
+                'CSI100': 'csi100',
+                '中证100': 'csi100',
+            }
+
+            market_key = instruments.upper()
+            if market_key in market_map or instruments in market_map:
+                qlib_market = market_map.get(market_key) or market_map.get(instruments)
+
+                if QLIB_INITIALIZED:
+                    try:
+                        # 使用qlib获取市场成分股
+                        instruments = D.instruments(market=qlib_market)
+                        if instruments is None or len(instruments) == 0:
+                            raise ValueError(f"未能获取{qlib_market}的成分股")
+                        print(f"从qlib获取到 {len(instruments)} 只 {qlib_market} 成分股")
+                    except Exception as e:
+                        print(f"获取市场成分股失败: {str(e)}，使用示例股票代码")
+                        # 回退到示例股票代码
+                        instruments = ['SH600000', 'SH600016', 'SH600019', 'SH600028', 'SH600030']
+                else:
+                    # qlib未初始化，使用示例股票代码
+                    print(f"Qlib未初始化，使用示例股票代码代替 {qlib_market}")
+                    instruments = ['SH600000', 'SH600016', 'SH600019', 'SH600028', 'SH600030']
             else:
                 instruments = [instruments]
 
         # 创建策略实例
-        strategy_code = data.get('strategy_code', 'DualMAStrategy')
+        strategy_code = data.get('strategy_code')
 
-        # 判断是预定义策略还是自定义代码
-        if strategy_code == 'DualMAStrategy' or not strategy_code:
-            # 使用预定义的双均线策略
-            short_window = strategy_params.get('short_window', 5)
-            long_window = strategy_params.get('long_window', 10)
-            strategy = DualMAStrategy(short_window=short_window, long_window=long_window)
-        elif '\n' in strategy_code or 'class' in strategy_code:
-            # 判断是自定义策略代码（包含换行符或class关键字）
-            try:
-                strategy = load_strategy_from_code(strategy_code, strategy_params)
-            except Exception as e:
-                return jsonify({
-                    'success': False,
-                    'error': f'策略代码加载失败: {str(e)}'
-                }), 400
-        else:
-            # 不支持的策略名称
+        # 验证必须提供策略代码
+        if not strategy_code:
             return jsonify({
                 'success': False,
-                'error': f'不支持的策略: {strategy_code}。请使用 "DualMAStrategy" 或提供完整的策略代码。'
+                'error': '必须提供 strategy_code 参数（策略代码字符串）'
+            }), 400
+
+        # 加载自定义策略代码
+        try:
+            strategy = load_strategy_from_code(strategy_code, strategy_params)
+        except Exception as e:
+            return jsonify({
+                'success': False,
+                'error': f'策略代码加载失败: {str(e)}'
             }), 400
 
         # 创建回测引擎并运行
@@ -618,20 +703,11 @@ def backtest():
 @app.route('/api/strategies', methods=['GET'])
 def list_strategies():
     """列出可用的策略"""
-    strategies = [
-        {
-            'name': 'DualMAStrategy',
-            'description': '双均线策略：当短期均线上穿长期均线时买入，下穿时卖出',
-            'parameters': {
-                'short_window': {'type': 'int', 'default': 5, 'description': '短期均线窗口'},
-                'long_window': {'type': 'int', 'default': 10, 'description': '长期均线窗口'}
-            }
-        }
-    ]
-
     return jsonify({
         'success': True,
-        'strategies': strategies
+        'message': '请使用自定义策略代码。参考文档了解如何编写策略。',
+        'strategy_base_class': 'BaseStrategy',
+        'required_method': 'generate_signals(data: pd.DataFrame) -> pd.Series'
     })
 
 
@@ -670,11 +746,11 @@ def index():
             <p>执行回测</p>
             <p>参数示例:</p>
             <pre><code>{
-    "strategy_code": "DualMAStrategy",
-    "strategy_params": {"short_window": 5, "long_window": 10},
+    "strategy_code": "class MyStrategy(BaseStrategy):\\n    def generate_signals(self, data):\\n        ...",
+    "strategy_params": {},
     "start_date": "2023-01-01",
     "end_date": "2023-12-31",
-    "instruments": "沪深300",
+    "instruments": "CSI300",
     "initial_capital": 100000
 }</code></pre>
         </div>

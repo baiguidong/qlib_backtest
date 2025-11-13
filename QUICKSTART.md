@@ -54,31 +54,27 @@ python test_client.py
 ✓ 服务状态: ok
 ✓ Qlib 状态: 模拟数据模式
 
-2. 获取可用策略...
-✓ 找到 1 个策略:
-  - DualMAStrategy: 双均线策略...
+2. 获取策略信息...
+✓ 请使用自定义策略代码。参考文档了解如何编写策略。
+  基类: BaseStrategy
+  必需方法: generate_signals(data: pd.DataFrame) -> pd.Series
 
 3. 执行回测示例...
 ```
 
 ## 步骤 4: 执行你的第一个回测 (2分钟)
 
-### 使用 cURL
+### 使用 Python 测试客户端（推荐）
+
+最简单的方式是使用提供的测试客户端：
 
 ```bash
-curl -X POST http://localhost:5000/api/backtest \
-  -H "Content-Type: application/json" \
-  -d '{
-    "strategy_code": "DualMAStrategy",
-    "strategy_params": {"short_window": 5, "long_window": 10},
-    "start_date": "2023-01-01",
-    "end_date": "2023-12-31",
-    "instruments": "沪深300",
-    "initial_capital": 100000
-  }'
+python test_client.py
 ```
 
-### 使用 Python
+它会自动执行多个回测示例，包括双均线策略和RSI策略。
+
+### 使用 Python 自定义脚本
 
 创建文件 `my_first_backtest.py`:
 
@@ -86,13 +82,30 @@ curl -X POST http://localhost:5000/api/backtest \
 import requests
 from base64 import b64decode
 
+# 定义策略代码
+strategy_code = """
+class DualMAStrategy(BaseStrategy):
+    def __init__(self, short_window=5, long_window=10, **kwargs):
+        super().__init__(**kwargs)
+        self.short_window = short_window
+        self.long_window = long_window
+
+    def generate_signals(self, data):
+        short_ma = data['close'].rolling(window=self.short_window).mean()
+        long_ma = data['close'].rolling(window=self.long_window).mean()
+        signals = pd.Series(0, index=data.index)
+        signals[(short_ma > long_ma) & (short_ma.shift(1) <= long_ma.shift(1))] = 1
+        signals[(short_ma < long_ma) & (short_ma.shift(1) >= long_ma.shift(1))] = -1
+        return signals
+"""
+
 # 执行回测
 response = requests.post('http://localhost:5000/api/backtest', json={
-    "strategy_code": "DualMAStrategy",
+    "strategy_code": strategy_code,
     "strategy_params": {"short_window": 5, "long_window": 10},
     "start_date": "2023-01-01",
     "end_date": "2023-12-31",
-    "instruments": "沪深300",
+    "instruments": "CSI300",
     "initial_capital": 100000
 })
 
@@ -141,25 +154,31 @@ python my_first_backtest.py
 
 ### 尝试不同的参数
 
-修改 `strategy_params`:
+修改 `strategy_params` 来调整策略行为：
 - 短期策略: `{"short_window": 3, "long_window": 7}`
 - 长期策略: `{"short_window": 20, "long_window": 50}`
 
-### 测试不同的股票
+### 测试不同的股票和市场
 
-修改 `instruments`:
+修改 `instruments` 参数：
 - 单只股票: `"SH600000"`
 - 多只股票: `["SH600000", "SH600016", "SH600019"]`
-- 沪深300: `"沪深300"` 或 `"CSI300"`
+- 沪深300: `"CSI300"` 或 `"沪深300"` 或 `"HS300"`
+- 中证500: `"CSI500"` 或 `"中证500"`
+- 中证100: `"CSI100"` 或 `"中证100"`
 
 ### 开发自定义策略
 
-1. 在 `strategies/` 目录创建新文件
-2. 继承 `BaseStrategy` 类
-3. 实现 `generate_signals()` 方法
-4. 在 `strategies/__init__.py` 中导出
+策略必须：
+1. 继承 `BaseStrategy` 类
+2. 实现 `generate_signals(data)` 方法
+3. 返回包含买入(1)、卖出(-1)、持有(0)信号的 pd.Series
 
-参考 `strategies/dual_ma_strategy.py` 作为示例
+参考 `test_client.py` 中的多个策略示例，包括：
+- 双均线策略 (DualMAStrategy)
+- RSI策略 (RSIStrategy)
+
+详细的策略开发规范请参考 `STRATEGY_SPEC.md`。
 
 ## 常见问题
 

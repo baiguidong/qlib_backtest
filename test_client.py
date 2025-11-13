@@ -42,21 +42,21 @@ class BacktestClient:
             return None
 
     def run_backtest(self,
-                     strategy_code="DualMAStrategy",
+                     strategy_code,
                      strategy_params=None,
                      start_date=None,
                      end_date=None,
-                     instruments="沪深300",
+                     instruments="CSI300",
                      initial_capital=100000):
         """
         执行回测
 
         Args:
-            strategy_code: 策略名称
+            strategy_code: 策略代码字符串（必须提供）
             strategy_params: 策略参数字典
             start_date: 开始日期 (YYYY-MM-DD)
             end_date: 结束日期 (YYYY-MM-DD)
-            instruments: 股票代码
+            instruments: 股票代码或市场代码（如"CSI300", "CSI500"）
             initial_capital: 初始资金
 
         Returns:
@@ -70,10 +70,7 @@ class BacktestClient:
 
         # 默认策略参数
         if strategy_params is None:
-            strategy_params = {
-                "short_window": 5,
-                "long_window": 10
-            }
+            strategy_params = {}
 
         # 构建请求数据
         data = {
@@ -209,55 +206,68 @@ def main():
 
     print("\n" + "-" * 50 + "\n")
 
-    # 2. 获取策略列表
-    print("2. 获取可用策略...")
+    # 2. 获取策略信息
+    print("2. 获取策略信息...")
     strategies = client.list_strategies()
     if strategies and strategies.get('success'):
-        print(f"✓ 找到 {len(strategies['strategies'])} 个策略:")
-        for strategy in strategies['strategies']:
-            print(f"  - {strategy['name']}: {strategy['description']}")
+        print(f"✓ {strategies.get('message')}")
+        print(f"  基类: {strategies.get('strategy_base_class')}")
+        print(f"  必需方法: {strategies.get('required_method')}")
 
     print("\n" + "-" * 50 + "\n")
 
     # 3. 执行回测示例
     print("3. 执行回测示例...")
 
-    # 示例1: 使用默认参数
+    # 示例1: 自定义双均线策略
     print("\n示例1: 双均线策略 (5日/10日)")
+    dual_ma_strategy_code = """
+class DualMAStrategy(BaseStrategy):
+    \"\"\"双均线策略：短期均线上穿长期均线时买入，下穿时卖出\"\"\"
+
+    def __init__(self, short_window=5, long_window=10, **kwargs):
+        super().__init__(**kwargs)
+        self.short_window = short_window
+        self.long_window = long_window
+
+    def generate_signals(self, data):
+        \"\"\"生成交易信号\"\"\"
+        # 计算短期和长期均线
+        short_ma = data['close'].rolling(window=self.short_window).mean()
+        long_ma = data['close'].rolling(window=self.long_window).mean()
+
+        # 初始化信号序列
+        signals = pd.Series(0, index=data.index)
+
+        # 金叉买入：短期均线上穿长期均线
+        signals[(short_ma > long_ma) & (short_ma.shift(1) <= long_ma.shift(1))] = 1
+
+        # 死叉卖出：短期均线下穿长期均线
+        signals[(short_ma < long_ma) & (short_ma.shift(1) >= long_ma.shift(1))] = -1
+
+        return signals
+
+    def __str__(self):
+        return f"DualMAStrategy(short={self.short_window}, long={self.long_window})"
+"""
+
     result = client.run_backtest(
-        strategy_code="DualMAStrategy",
+        strategy_code=dual_ma_strategy_code,
         strategy_params={"short_window": 5, "long_window": 10},
         start_date="2023-01-01",
         end_date="2023-12-31",
-        instruments="沪深300",
+        instruments="CSI300",
         initial_capital=100000
     )
 
     if result:
         client.print_results(result)
-        client.save_chart(result, "backtest_5_10.png")
+        client.save_chart(result, "backtest_dual_ma.png")
 
     print("\n" + "-" * 50 + "\n")
 
-    # 示例2: 不同参数
-    print("\n示例2: 双均线策略 (3日/20日)")
-    result2 = client.run_backtest(
-        strategy_code="DualMAStrategy",
-        strategy_params={"short_window": 3, "long_window": 20},
-        start_date="2023-01-01",
-        end_date="2023-12-31",
-        instruments="沪深300",
-        initial_capital=100000
-    )
-
-    if result2:
-        client.print_results(result2)
-        client.save_chart(result2, "backtest_3_20.png")
-
-    print("\n" + "-" * 50 + "\n")
-
-    # 示例3: 使用自定义策略代码
-    print("\n示例3: 自定义RSI策略")
+    # 示例2: 自定义RSI策略
+    print("\n示例2: 自定义RSI策略")
 
     # 自定义策略代码示例
     custom_strategy_code = """
@@ -316,18 +326,18 @@ class RSIStrategy(BaseStrategy):
         return f"RSIStrategy(period={self.rsi_period}, oversold={self.oversold}, overbought={self.overbought})"
 """
 
-    result3 = client.run_backtest(
+    result2 = client.run_backtest(
         strategy_code=custom_strategy_code,
         strategy_params={"rsi_period": 14, "oversold": 30, "overbought": 70},
         start_date="2023-01-01",
         end_date="2023-12-31",
-        instruments="沪深300",
+        instruments="CSI300",
         initial_capital=100000
     )
 
-    if result3:
-        client.print_results(result3)
-        client.save_chart(result3, "backtest_rsi.png")
+    if result2:
+        client.print_results(result2)
+        client.save_chart(result2, "backtest_rsi.png")
 
     print("\n完成!")
 
