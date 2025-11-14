@@ -268,9 +268,16 @@ def load_strategy_from_code(code, strategy_params=None):
 
     strategy_class = namespace[strategy_class_name]
 
+    # 将 pd 和 np 注入到策略类中，使其在方法中可用
+    strategy_class._pd = pd
+    strategy_class._np = np
+
     # 实例化策略
     try:
         strategy = strategy_class(**strategy_params)
+        # 同时注入到实例中
+        strategy.pd = pd
+        strategy.np = np
     except Exception as e:
         raise ValueError(f"策略实例化失败: {str(e)}")
 
@@ -304,11 +311,14 @@ class BacktestEngine:
             try:
                 # 从 qlib 获取真实数据
                 fields = ['$open', '$high', '$low', '$close', '$volume']
+                print(self.instruments,fields,self.start_date,self.end_date)
+                # 使用位置参数而不是命名参数来避免参数冲突
                 df = D.features(
                     self.instruments,
                     fields,
-                    start_time=self.start_date,
-                    end_time=self.end_date
+                    self.start_date,
+                    self.end_date,
+                    freq='day'
                 )
 
                 # 重命名列
@@ -316,8 +326,14 @@ class BacktestEngine:
                 df.columns = ['instrument', 'datetime', 'open', 'high', 'low', 'close', 'volume']
 
                 return df
+            except TypeError as e:
+                print(f"Qlib API 调用错误: {str(e)}")
+                print("这可能是由于 qlib 版本不兼容或配置问题")
+                print("使用模拟数据继续运行")
+                return self._generate_mock_data()
             except Exception as e:
                 print(f"获取真实数据失败: {str(e)}, 使用模拟数据")
+                traceback.print_exc()
                 return self._generate_mock_data()
         else:
             return self._generate_mock_data()
@@ -329,9 +345,17 @@ class BacktestEngine:
         dates = pd.date_range(start=self.start_date, end=self.end_date, freq='D')
 
         all_data = []
-        for instrument in self.instruments:
+        for idx, instrument in enumerate(self.instruments):
             # 为每个股票生成随机价格数据
-            np.random.seed(hash(instrument) % (2**32))
+            # 确保 instrument 是字符串类型以便进行 hash
+            instrument_str = str(instrument)
+            try:
+                seed = hash(instrument_str) % (2**32)
+            except Exception:
+                # 如果 hash 失败，使用索引作为种子
+                seed = idx
+
+            np.random.seed(seed)
             price = 100 + np.random.randn() * 10
             prices = []
 
@@ -342,7 +366,7 @@ class BacktestEngine:
                 prices.append(price)
 
             df = pd.DataFrame({
-                'instrument': instrument,
+                'instrument': instrument_str,
                 'datetime': dates,
                 'open': prices,
                 'close': [p * (1 + np.random.randn() * 0.01) for p in prices],
@@ -482,14 +506,27 @@ class BacktestEngine:
         avg_max_drawdown = sum(r['max_drawdown'] * w for r, w in zip(all_results, weights))
 
         # 合并所有投资组合价值以计算总体曲线
-        all_dates = sorted(set(pv['date'] for r in all_results for pv in r['portfolio_values']))
+        # 将日期转换为字符串以确保可哈希性
+        def normalize_date(date_obj):
+            """将日期对象转换为可哈希的格式"""
+            if isinstance(date_obj, (pd.Timestamp, datetime)):
+                return date_obj
+            elif isinstance(date_obj, str):
+                return pd.Timestamp(date_obj)
+            elif isinstance(date_obj, dict):
+                # 如果日期是字典格式，尝试提取有用的信息
+                return pd.Timestamp(str(date_obj))
+            else:
+                return pd.Timestamp(str(date_obj))
+
+        all_dates = sorted(set(normalize_date(pv['date']) for r in all_results for pv in r['portfolio_values']))
         total_portfolio_values = []
 
         for date in all_dates:
             total_value = 0
             for result in all_results:
                 # 找到该日期的价值
-                date_values = [pv for pv in result['portfolio_values'] if pv['date'] == date]
+                date_values = [pv for pv in result['portfolio_values'] if normalize_date(pv['date']) == date]
                 if date_values:
                     total_value += date_values[0]['value']
 
